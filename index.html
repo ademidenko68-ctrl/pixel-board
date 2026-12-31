@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Pixel Ad Board</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 12px; text-align: center; }
+  .header { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; }
+  .stats { font-size: 13px; color: #38bdf8; font-weight: bold; }
+  canvas { background: #1e293b; border: 2px solid #334155; border-radius: 8px; touch-action: none; max-width: 100%; height: auto; }
+  .panel { background: #1e293b; padding: 12px; border-radius: 10px; margin-top: 10px; text-align: left; }
+  input, button { width: 100%; box-sizing: border-box; padding: 10px; margin: 5px 0; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 14px; }
+  button { background: #2563eb; border: none; font-weight: bold; cursor: pointer; }
+  button:disabled { background: #475569; opacity: 0.6; }
+  .tooltip { background: #334155; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; display: none; }
+  a { color: #38bdf8; text-decoration: none; font-weight: bold; }
+</style>
+</head>
+<body>
+<div class="header">
+  <b>PIXEL BOARD</b>
+  <span class="stats" id="stats">Загрузка...</span>
+</div>
+
+<canvas id="grid" width="500" height="500"></canvas>
+<div class="tooltip" id="tooltip"></div>
+
+<div class="panel">
+  <div id="sel-info" style="font-size:13px; margin-bottom:6px; color:#94a3b8;">Проведите пальцем по сетке, чтобы выделить блок</div>
+  <input type="text" id="title" placeholder="Название бренда или канала">
+  <input type="text" id="url" placeholder="Ссылка (например: t.me/durov)">
+  <div style="display:flex; gap:8px; align-items:center;">
+    <input type="color" id="color" value="#38bdf8" style="width:60px; height:40px; padding:2px;">
+    <input type="file" id="imgFile" accept="image/*" style="font-size:12px;">
+  </div>
+  <button id="buyBtn" onclick="buy()" disabled>Разместить блок</button>
+</div>
+
+<script>
+const SUPABASE_URL = "https://smecijqjxbcmgolsnnjb.supabase.co";
+const SUPABASE_KEY = "СЮДА_СЮДА_smecijqjxbcmgolsnnjb";
+
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const GRID = 50, CELL = 10;
+const canvas = document.getElementById('grid');
+const ctx = canvas.getContext('2d');
+let blocks = [], imgCache = {};
+let dragging = false, startX = 0, startY = 0, sel = null;
+
+function getCoords(e) {
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.touches ? e.touches[0].clientX : e.clientX;
+  const cy = e.touches ? e.touches[0].clientY : e.clientY;
+  return {
+    x: Math.max(0, Math.min(GRID - 1, Math.floor(((cx - rect.left) / rect.width) * GRID))),
+    y: Math.max(0, Math.min(GRID - 1, Math.floor(((cy - rect.top) / rect.height) * GRID)))
+  };
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 500, 500);
+  ctx.strokeStyle = '#293548';
+  ctx.lineWidth = 0.5;
+  for (let i = 0; i <= GRID; i++) {
+    ctx.beginPath(); ctx.moveTo(i * CELL, 0); ctx.lineTo(i * CELL, 500); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * CELL); ctx.lineTo(500, i * CELL); ctx.stroke();
+  }
+  blocks.forEach(b => {
+    ctx.fillStyle = b.color || '#38bdf8';
+    ctx.fillRect(b.x * CELL, b.y * CELL, b.w * CELL, b.h * CELL);
+    if (b.img_data && imgCache[b.id]) {
+      ctx.drawImage(imgCache[b.id], b.x * CELL, b.y * CELL, b.w * CELL, b.h * CELL);
+    }
+  });
+  if (sel) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(sel.x * CELL, sel.y * CELL, sel.w * CELL, sel.h * CELL);
+    ctx.strokeRect(sel.x * CELL, sel.y * CELL, sel.w * CELL, sel.h * CELL);
+  }
+}
+
+function onDown(e) {
+  const { x, y } = getCoords(e);
+  const hit = blocks.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
+  const tip = document.getElementById('tooltip');
+  if (hit) {
+    tip.style.display = 'block';
+    tip.innerHTML = `<b>${hit.title}</b> (${hit.w}×${hit.h}) — <a href="${hit.url}" target="_blank">Открыть &rarr;</a>`;
+    sel = null; updateSelUI(); draw();
+    return;
+  }
+  tip.style.display = 'none';
+  dragging = true; startX = x; startY = y;
+  sel = { x, y, w: 1, h: 1 };
+  updateSelUI(); draw();
+}
+
+function onMove(e) {
+  if (!dragging) return;
+  e.preventDefault();
+  const { x, y } = getCoords(e);
+  sel = {
+    x: Math.min(startX, x), y: Math.min(startY, y),
+    w: Math.abs(x - startX) + 1, h: Math.abs(y - startY) + 1
+  };
+  updateSelUI(); draw();
+}
+
+function onUp() { dragging = false; }
+
+function updateSelUI() {
+  const info = document.getElementById('sel-info');
+  const btn = document.getElementById('buyBtn');
+  if (!sel) {
+    info.innerText = 'Проведите пальцем по сетке, чтобы выделить блок';
+    btn.disabled = true; return;
+  }
+  const area = sel.w * sel.h;
+  info.innerHTML = `Блок: <b>${sel.w}×${sel.h}</b> (${area} ячеек) | Цена: <b>$${area}</b>`;
+  btn.disabled = false;
+}
+
+async function loadBlocks() {
+  const { data, error } = await db.from('blocks').select('*');
+  if (error) { document.getElementById('stats').innerText = 'Ошибка БД'; return; }
+  blocks = data || [];
+  const sold = blocks.reduce((acc, b) => acc + b.w * b.h, 0);
+  document.getElementById('stats').innerText = `Занято: ${sold} / 2500 ($${sold})`;
+  blocks.forEach(b => {
+    if (b.img_data && !imgCache[b.id]) {
+      const im = new Image(); im.onload = draw; im.src = b.img_data; imgCache[b.id] = im;
+    }
+  });
+  draw();
+}
+
+function resizeImage(file) {
+  return new Promise(resolve => {
+    if (!file) return resolve("");
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        c.getContext('2d').drawImage(img, 0, 0, 128, 128);
+        resolve(c.toDataURL('image/png'));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function buy() {
+  if (!sel) return;
+  const overlap = blocks.some(b => !(sel.x + sel.w <= b.x || b.x + b.w <= sel.x || sel.y + sel.h <= b.y || b.y + b.h <= sel.y));
+  if (overlap) { alert('Часть ячеек уже занята!'); return; }
+
+  const btn = document.getElementById('buyBtn');
+  btn.disabled = true; btn.innerText = 'Сохранение...';
+
+  const file = document.getElementById('imgFile').files[0];
+  const img_data = await resizeImage(file);
+  let url = (document.getElementById('url').value || 'https://telegram.org').trim();
+  if (!url.startsWith('http')) url = 'https://' + url;
+
+  const { error } = await db.from('blocks').insert([{
+    x: sel.x, y: sel.y, w: sel.w, h: sel.h,
+    title: (document.getElementById('title').value || 'Реклама').slice(0, 40),
+    url: url.slice(0, 120),
+    color: document.getElementById('color').value,
+    img_data
+  }]);
+
+  btn.innerText = 'Разместить блок';
+  if (error) { alert('Ошибка: ' + error.message); btn.disabled = false; return; }
+
+  sel = null; document.getElementById('imgFile').value = '';
+  updateSelUI(); await loadBlocks();
+}
+
+canvas.addEventListener('mousedown', onDown);
+canvas.addEventListener('mousemove', onMove);
+window.addEventListener('mouseup', onUp);
+canvas.addEventListener('touchstart', onDown, { passive: false });
+canvas.addEventListener('touchmove', onMove, { passive: false });
+window.addEventListener('touchend', onUp);
+
+loadBlocks();
+</script>
+</body>
+</html>
