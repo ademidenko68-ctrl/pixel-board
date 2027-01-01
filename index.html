@@ -129,17 +129,28 @@ function updateSelUI() {
 }
 
 async function loadBlocks() {
-  const { data, error } = await db.from('blocks').select('*');
-  if (error) { document.getElementById('stats').innerText = 'Ошибка: ' + error.message; //; return; }
-  blocks = data || [];
-  const sold = blocks.reduce((acc, b) => acc + b.w * b.h, 0);
-  document.getElementById('stats').innerText = `Занято: ${sold} / 2500 ($${sold})`;
-  blocks.forEach(b => {
-    if (b.img_data && !imgCache[b.id]) {
-      const im = new Image(); im.onload = draw; im.src = b.img_data; imgCache[b.id] = im;
-    }
-  });
   draw();
+  try {
+    const { data, error } = await db.from('blocks').select('*');
+    if (error) {
+      document.getElementById('stats').innerText = 'Ошибка: ' + error.message;
+      return;
+    }
+    blocks = data || [];
+    const sold = blocks.reduce((acc, b) => acc + b.w * b.h, 0);
+    document.getElementById('stats').innerText = `Занято: ${sold} / ${GRID * GRID}`;
+    blocks.forEach(b => {
+      if (b.img_data && !imgCache[b.id]) {
+        const im = new Image();
+        im.onload = draw;
+        im.src = b.img_data;
+        imgCache[b.id] = im;
+      }
+    });
+    draw();
+  } catch (e) {
+    document.getElementById('stats').innerText = 'Сбой: ' + e.message;
+  }
 }
 
 function resizeImage(file) {
