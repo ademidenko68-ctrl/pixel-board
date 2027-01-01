@@ -40,7 +40,7 @@
 </div>
 
 <script>
-const SUPABASE_URL = "https://supabase.co";
+const SUPABASE_URL = "https://smecijqjxbcmgolsnnjb.supabase.co";
 const SUPABASE_KEY = "sb_publishable_AzQf8dZG4RGvdIBl_HgUtQ_zkXeIP6T";
 
 const tg = window.Telegram?.WebApp;
@@ -130,7 +130,7 @@ function updateSelUI() {
 
 async function loadBlocks() {
   const { data, error } = await db.from('blocks').select('*');
-  if (error) { document.getElementById('stats').innerText = 'Ошибка: " + error.message; //'; return; }
+  if (error) { document.getElementById('stats').innerText = 'Ошибка: ' + error.message; //; return; }
   blocks = data || [];
   const sold = blocks.reduce((acc, b) => acc + b.w * b.h, 0);
   document.getElementById('stats').innerText = `Занято: ${sold} / 2500 ($${sold})`;
